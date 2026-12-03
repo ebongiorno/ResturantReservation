@@ -1,6 +1,8 @@
 
 import re
 from datetime import date
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from mysql.connector import Error, IntegrityError, errorcode
 from flask import Blueprint, current_app, jsonify, request
@@ -345,9 +347,11 @@ def cancel_reservation(reservation_id):
         # 2. Find the reservation
         cursor.execute(
             """
-            SELECT user_id, status
-            FROM reservations
-            WHERE id = %s
+            SELECT r.user_id, r.status,
+                TIMESTAMP(r.reservation_date, t.end_time) AS ends_at
+            FROM reservations r
+            JOIN time_slots t ON r.slot_id = t.id
+            WHERE r.id = %s
             FOR UPDATE
             """,
             (reservation_id,)
@@ -364,6 +368,17 @@ def cancel_reservation(reservation_id):
         # 4. Check if already cancelled
         if reservation["status"] == "cancelled":
             return error("Reservation already cancelled", 409)
+        
+        # Prevent cancellation after the reservation ends
+        now = datetime.now(
+            ZoneInfo("America/Los_Angeles")
+        ).replace(tzinfo=None)
+
+        if reservation["ends_at"] <= now:
+            return error("Cannot cancel a past reservation", 409)
+
+
+        
 
         # 5. Cancel the reservation
         cursor.execute(
