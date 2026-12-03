@@ -471,6 +471,25 @@ def update_reservation(reservation_id):
         if reservation["status"] == "cancelled":
             return error("Cannot update a cancelled reservation", 409)
 
+        # Check whether the original reservation has already ended
+        cursor.execute(
+            """
+            SELECT TIMESTAMP(%s, end_time) AS ends_at
+            FROM time_slots
+            WHERE id = %s
+            """,
+            (reservation["reservation_date"], reservation["slot_id"])
+        )
+
+        original_slot = cursor.fetchone()
+
+        now = datetime.now(
+            ZoneInfo("America/Los_Angeles")
+        ).replace(tzinfo=None)
+
+        if original_slot["ends_at"] <= now:
+            return error("Cannot update a past reservation", 409)
+
         # 5. Use new values or keep the existing ones
         table_id = data.get("table_id", reservation["table_id"])
         slot_id = data.get("slot_id", reservation["slot_id"])
