@@ -655,3 +655,12 @@ def test_staff_cancel_reservation(
 
     assert check.status_code == 200
     assert check.json["status"] == "cancelled"
+
+# Test that DELETE requires authentication
+def test_cancel_without_token(client):
+
+    response = client.delete(
+        "/api/v1/reservations/1"
+    )
+
+    assert response.status_code == 401
