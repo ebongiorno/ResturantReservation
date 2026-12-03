@@ -1161,3 +1161,13 @@ def test_update_past_reservation(app, client, token):
     assert check.json["reservation_date"] == (
         date.today() - timedelta(days=2)
     ).isoformat()
+
+# Test that PATCH requires authentication
+def test_update_without_token(client):
+
+    response = client.patch(
+        "/api/v1/reservations/1",
+        json={"party_size": 2}
+    )
+
+    assert response.status_code == 401
