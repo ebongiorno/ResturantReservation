@@ -92,6 +92,8 @@ def get_reservations():
                        reservation_date, party_size, status
                 FROM reservations
                 WHERE user_id = %s
+                    AND status = 'confirmed'
+                    AND reservation_date >= CURDATE()
                 ORDER BY reservation_date DESC, id DESC
                 LIMIT %s OFFSET %s
                 """,
@@ -311,3 +313,85 @@ def create_reservation():
                 cursor.close()
             conn.close()
 
+
+# DELETE /api/v1/reservations/<id>
+@reservations_bp.delete("/<int:reservation_id>")
+@jwt_required()
+def cancel_reservation(reservation_id):
+
+    user_id = int(get_jwt_identity())
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_db()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        # 1. Check the logged-in user's role
+        cursor.execute(
+            "SELECT role FROM users WHERE id = %s",
+            (user_id,)
+        )
+        user = cursor.fetchone()
+
+        if user is None:
+            return error("User not found", 401)
+
+        if user["role"] not in ("customer", "staff"):
+            return error("Not allowed to cancel reservations", 403)
+
+        # 2. Find the reservation
+        cursor.execute(
+            """
+            SELECT user_id, status
+            FROM reservations
+            WHERE id = %s
+            FOR UPDATE
+            """,
+            (reservation_id,)
+        )
+        reservation = cursor.fetchone()
+
+        if reservation is None:
+            return error("Reservation not found", 404)
+
+        # 3. Check ownership
+        if user["role"] != "staff" and reservation["user_id"] != user_id:
+            return error("You cannot cancel this reservation", 403)
+
+        # 4. Check if already cancelled
+        if reservation["status"] == "cancelled":
+            return error("Reservation already cancelled", 409)
+
+        # 5. Cancel the reservation
+        cursor.execute(
+            """
+            UPDATE reservations
+            SET status = 'cancelled'
+            WHERE id = %s
+            """,
+            (reservation_id,)
+        )
+
+        conn.commit()
+
+        # 6. Return confirmation
+        return jsonify({
+            "id": reservation_id,
+            "status": "cancelled",
+            "message": "Reservation cancelled successfully"
+        }), 200
+
+    except Error:
+        current_app.logger.exception("Error cancelling reservation")
+        return error("Database error", 500)
+
+    finally:
+        if conn is not None:
+            if conn.in_transaction:
+                conn.rollback()
+            if cursor is not None:
+                cursor.close()
+            conn.close()
