@@ -548,3 +548,33 @@ def test_cancel_past_reservation(app, client, token):
 
     assert check.status_code == 200
     assert check.json["status"] == "confirmed"
+
+
+# Test that an already-cancelled reservation cannot be cancelled again
+def test_cancel_already_cancelled(client, auth_headers, reservation_data):
+
+    # Create a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Cancel the reservation
+    first = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    # Try cancelling the same reservation again
+    second = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 409
+    assert second.json["error"]["code"] == "conflict"
