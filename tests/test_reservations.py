@@ -1171,3 +1171,36 @@ def test_update_without_token(client):
     )
 
     assert response.status_code == 401
+
+# Test that PATCH rejects a negative party size
+def test_update_invalid_party_size(client, auth_headers, reservation_data):
+
+    # Create a valid reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Try changing the party size to a negative number
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": -2},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "invalid_input"
+
+    # Verify the original party size was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["party_size"] == reservation_data["party_size"]
+    assert check.json["status"] == "confirmed"
