@@ -857,3 +857,51 @@ def test_update_reservation_date(client, auth_headers, reservation_data):
     assert check.json["table_id"] == reservation_data["table_id"]
     assert check.json["slot_id"] == reservation_data["slot_id"]
     assert check.json["party_size"] == reservation_data["party_size"]
+
+# Test that PATCH prevents double bookings
+def test_update_reservation_conflict(
+    client, auth_headers, other_customer_headers, reservation_data
+):
+
+    # Customer A books Table 3
+    first = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert first.status_code == 201
+
+    # Customer B books Table 1 for the same date and slot
+    second_data = reservation_data.copy()
+    second_data["table_id"] = 1
+    second_data["party_size"] = 2
+
+    second = client.post(
+        "/api/v1/reservations",
+        json=second_data,
+        headers=other_customer_headers
+    )
+
+    assert second.status_code == 201
+    reservation_id = second.json["id"]
+
+    # Customer B tries changing to Table 3
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"table_id": 3},
+        headers=other_customer_headers
+    )
+
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "conflict"
+
+    # Verify Customer B's reservation was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=other_customer_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["table_id"] == 1
+    assert check.json["status"] == "confirmed"
