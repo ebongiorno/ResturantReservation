@@ -707,3 +707,44 @@ def test_table_available_after_cancellation(
     assert new_booking.status_code == 201
     assert new_booking.json["status"] == "confirmed"
     assert new_booking.json["id"] != reservation_id
+
+
+# =========================================
+# PATCH endpoint tests
+# =========================================
+
+# Test that a customer can update their reservation
+def test_update_reservation(client, auth_headers, reservation_data):
+
+    # Create a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Update only the party size
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": 2},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["party_size"] == 2
+    assert response.json["status"] == "confirmed"
+
+    # Verify the updated reservation was saved
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["party_size"] == 2
+    assert check.json["table_id"] == reservation_data["table_id"]
+    assert check.json["slot_id"] == reservation_data["slot_id"]
+    assert check.json["reservation_date"] == reservation_data["reservation_date"]
