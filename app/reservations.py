@@ -410,3 +410,197 @@ def cancel_reservation(reservation_id):
             if cursor is not None:
                 cursor.close()
             conn.close()
+
+# PATCH /api/v1/reservations/<id>
+@reservations_bp.patch("/<int:reservation_id>")
+@jwt_required()
+def update_reservation(reservation_id):
+
+    data = request.get_json(silent=True)
+    allowed = {"table_id", "slot_id", "reservation_date", "party_size"}
+
+    # 1. Validate the request body
+    if not isinstance(data, dict) or not data:
+        return error("Provide at least one field to update", 400)
+
+    if any(field not in allowed for field in data):
+        return error("Invalid field in request", 400)
+
+    user_id = int(get_jwt_identity())
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_db()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        # 2. Get the user's role
+        cursor.execute(
+            "SELECT role FROM users WHERE id = %s",
+            (user_id,)
+        )
+        user = cursor.fetchone()
+
+        if user is None:
+            return error("User not found", 401)
+
+        if user["role"] not in ("customer", "staff"):
+            return error("Not allowed to update reservations", 403)
+
+        # 3. Find and lock the reservation
+        cursor.execute(
+            """
+            SELECT user_id, table_id, slot_id,
+                   reservation_date, party_size, status
+            FROM reservations
+            WHERE id = %s
+            FOR UPDATE
+            """,
+            (reservation_id,)
+        )
+        reservation = cursor.fetchone()
+
+        if reservation is None:
+            return error("Reservation not found", 404)
+
+        # 4. Check ownership
+        if user["role"] != "staff" and reservation["user_id"] != user_id:
+            return error("You cannot update this reservation", 403)
+
+        if reservation["status"] == "cancelled":
+            return error("Cannot update a cancelled reservation", 409)
+
+        # Check whether the original reservation has already ended
+        cursor.execute(
+            """
+            SELECT TIMESTAMP(%s, end_time) AS ends_at
+            FROM time_slots
+            WHERE id = %s
+            """,
+            (reservation["reservation_date"], reservation["slot_id"])
+        )
+
+        original_slot = cursor.fetchone()
+
+        now = datetime.now(
+            ZoneInfo("America/Los_Angeles")
+        ).replace(tzinfo=None)
+
+        if original_slot["ends_at"] <= now:
+            return error("Cannot update a past reservation", 409)
+
+        # 5. Use new values or keep the existing ones
+        table_id = data.get("table_id", reservation["table_id"])
+        slot_id = data.get("slot_id", reservation["slot_id"])
+        party_size = data.get("party_size", reservation["party_size"])
+        date_value = data.get(
+            "reservation_date",
+            reservation["reservation_date"].isoformat()
+        )
+
+        # 6. Validate numbers
+        if any(
+            type(value) is not int or value <= 0
+            for value in (table_id, slot_id, party_size)
+        ):
+            return error("IDs and party size must be positive integers", 400)
+
+        # 7. Validate the date
+        if type(date_value) is not str:
+            return error("Invalid reservation date", 400)
+
+        try:
+            booking_date = date.fromisoformat(date_value)
+        except ValueError:
+            return error("Invalid reservation date", 400)
+
+        if booking_date.isoformat() != date_value:
+            return error("Use YYYY-MM-DD date format", 400)
+
+        now = datetime.now(ZoneInfo("America/Los_Angeles"))
+
+        if booking_date < now.date():
+            return error("Cannot update a past reservation", 409)
+
+        # 8. Check table capacity and availability
+        cursor.execute(
+            """
+            SELECT capacity, is_active
+            FROM restaurant_tables
+            WHERE id = %s
+            FOR UPDATE
+            """,
+            (table_id,)
+        )
+        table = cursor.fetchone()
+
+        if table is None:
+            return error("Table not found", 404)
+
+        if not table["is_active"]:
+            return error("Table is inactive", 400)
+
+        if party_size > table["capacity"]:
+            return error("Party size exceeds table capacity", 400)
+
+        # 9. Check time slot and whether it has passed
+        cursor.execute(
+            """
+            SELECT TIMESTAMP(%s, end_time) AS ends_at
+            FROM time_slots
+            WHERE id = %s
+            """,
+            (date_value, slot_id)
+        )
+        slot = cursor.fetchone()
+
+        if slot is None:
+            return error("Time slot not found", 404)
+
+        if slot["ends_at"] <= now.replace(tzinfo=None):
+            return error("Cannot update a past reservation", 409)
+
+        # 10. Update the reservation
+        cursor.execute(
+            """
+            UPDATE reservations
+            SET table_id = %s,
+                slot_id = %s,
+                reservation_date = %s,
+                party_size = %s
+            WHERE id = %s
+            """,
+            (table_id, slot_id, date_value, party_size, reservation_id)
+        )
+
+        conn.commit()
+
+        return jsonify({
+            "id": reservation_id,
+            "user_id": reservation["user_id"],
+            "table_id": table_id,
+            "slot_id": slot_id,
+            "reservation_date": date_value,
+            "party_size": party_size,
+            "status": "confirmed"
+        }), 200
+
+    except IntegrityError as exc:
+        if exc.errno == errorcode.ER_DUP_ENTRY:
+            return error("Table already reserved for this time slot", 409)
+
+        current_app.logger.exception("Error updating reservation")
+        return error("Database error", 500)
+
+    except Error:
+        current_app.logger.exception("Error updating reservation")
+        return error("Database error", 500)
+
+    finally:
+        if conn is not None:
+            if conn.in_transaction:
+                conn.rollback()
+            if cursor is not None:
+                cursor.close()
+            conn.close()

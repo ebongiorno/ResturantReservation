@@ -707,3 +707,500 @@ def test_table_available_after_cancellation(
     assert new_booking.status_code == 201
     assert new_booking.json["status"] == "confirmed"
     assert new_booking.json["id"] != reservation_id
+
+
+# =========================================
+# PATCH endpoint tests
+# =========================================
+
+# Test that a customer can update their reservation
+def test_update_reservation(client, auth_headers, reservation_data):
+
+    # Create a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Update only the party size
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": 2},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["party_size"] == 2
+    assert response.json["status"] == "confirmed"
+
+    # Verify the updated reservation was saved
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["party_size"] == 2
+    assert check.json["table_id"] == reservation_data["table_id"]
+    assert check.json["slot_id"] == reservation_data["slot_id"]
+    assert check.json["reservation_date"] == reservation_data["reservation_date"]
+
+# Test that a customer can change their reserved table
+def test_update_reservation_table(client, auth_headers, reservation_data):
+
+    # Create a reservation at Table 3
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Change to Table 1, which has a capacity of 2
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"table_id": 1, "party_size": 2},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["table_id"] == 1
+    assert response.json["party_size"] == 2
+
+    # Verify the changes were saved
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["table_id"] == 1
+    assert check.json["party_size"] == 2
+    assert check.json["slot_id"] == reservation_data["slot_id"]
+    assert check.json["reservation_date"] == reservation_data["reservation_date"]
+
+# Test that a customer can change their reservation's time slot
+def test_update_reservation_slot(client, auth_headers, reservation_data):
+
+    # Create a reservation using Slot 2
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Change the reservation to Slot 3
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"slot_id": 3},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["slot_id"] == 3
+
+    # Verify the updated time slot was saved
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["slot_id"] == 3
+    assert check.json["table_id"] == reservation_data["table_id"]
+    assert check.json["party_size"] == reservation_data["party_size"]
+    assert check.json["reservation_date"] == reservation_data["reservation_date"]
+
+# Test that a customer can change their reservation date
+def test_update_reservation_date(client, auth_headers, reservation_data):
+
+    # Create a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Move the reservation one day later
+    original_date = date.fromisoformat(reservation_data["reservation_date"])
+    new_date = (original_date + timedelta(days=1)).isoformat()
+
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"reservation_date": new_date},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["reservation_date"] == new_date
+
+    # Verify the new date was saved
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["reservation_date"] == new_date
+    assert check.json["table_id"] == reservation_data["table_id"]
+    assert check.json["slot_id"] == reservation_data["slot_id"]
+    assert check.json["party_size"] == reservation_data["party_size"]
+
+# Test that PATCH prevents double bookings
+def test_update_reservation_conflict(
+    client, auth_headers, other_customer_headers, reservation_data
+):
+
+    # Customer A books Table 3
+    first = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert first.status_code == 201
+
+    # Customer B books Table 1 for the same date and slot
+    second_data = reservation_data.copy()
+    second_data["table_id"] = 1
+    second_data["party_size"] = 2
+
+    second = client.post(
+        "/api/v1/reservations",
+        json=second_data,
+        headers=other_customer_headers
+    )
+
+    assert second.status_code == 201
+    reservation_id = second.json["id"]
+
+    # Customer B tries changing to Table 3
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"table_id": 3},
+        headers=other_customer_headers
+    )
+
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "conflict"
+
+    # Verify Customer B's reservation was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=other_customer_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["table_id"] == 1
+    assert check.json["status"] == "confirmed"
+
+# Test that PATCH rejects a party size exceeding table capacity
+def test_update_exceeds_table_capacity(
+    client, auth_headers, reservation_data
+):
+
+    # Create a reservation at Table 3 (capacity 4)
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Try increasing the party size to 5
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": 5},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "invalid_input"
+
+    # Verify the original party size was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["party_size"] == 4
+
+# Test that PATCH rejects fields that cannot be updated
+def test_update_invalid_field(client, auth_headers, reservation_data):
+
+    # Create a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Try changing the status directly
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"status": "cancelled"},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "invalid_input"
+
+    # Verify the reservation is still confirmed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "confirmed"
+
+# Test that a nonexistent reservation cannot be updated
+def test_update_nonexistent_reservation(client, auth_headers):
+
+    response = client.patch(
+        "/api/v1/reservations/999999999",
+        json={"party_size": 2},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 404
+    assert response.json["error"]["code"] == "not_found"
+
+# Test that a customer cannot update another customer's reservation
+def test_update_other_customer_reservation(
+    client, auth_headers, other_customer_headers, reservation_data
+):
+
+    # Customer A creates a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Customer B tries to update Customer A's reservation
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": 2},
+        headers=other_customer_headers
+    )
+
+    assert response.status_code == 403
+    assert response.json["error"]["code"] == "forbidden"
+
+    # Verify Customer A's reservation was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["party_size"] == reservation_data["party_size"]
+    assert check.json["status"] == "confirmed"
+
+# Test that staff can update a customer's reservation
+def test_staff_update_reservation(
+    client, staff_headers, other_customer_headers, reservation_data
+):
+
+    # Customer creates a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=other_customer_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Staff updates the customer's party size
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": 2},
+        headers=staff_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["party_size"] == 2
+
+    # Customer verifies the update was saved
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=other_customer_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["party_size"] == 2
+    assert check.json["status"] == "confirmed"
+
+# Test that a cancelled reservation cannot be updated
+def test_update_cancelled_reservation(
+    client, auth_headers, reservation_data
+):
+
+    # Create a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Cancel the reservation
+    cancelled = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert cancelled.status_code == 200
+
+    # Try updating the cancelled reservation
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": 2},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "conflict"
+
+    # Verify the reservation remains cancelled
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "cancelled"
+    assert check.json["party_size"] == reservation_data["party_size"]
+
+# Test that a past reservation cannot be moved to a future date
+def test_update_past_reservation(app, client, token):
+
+    # Get the test customer's ID
+    with app.app_context():
+        user_id = int(decode_token(token)["sub"])
+
+    # Insert a past reservation directly into MySQL
+    conn = get_db()
+
+    try:
+        assert conn.database == "restaurant_test_db"
+        cursor = conn.cursor()
+
+        try:
+            cursor.execute(
+                """
+                INSERT INTO reservations
+                    (user_id, table_id, slot_id,
+                     reservation_date, party_size, status)
+                VALUES (%s, %s, %s, %s, %s, 'confirmed')
+                """,
+                (
+                    user_id,
+                    3,
+                    2,
+                    date.today() - timedelta(days=2),
+                    4
+                )
+            )
+
+            reservation_id = cursor.lastrowid
+            conn.commit()
+
+        finally:
+            cursor.close()
+    finally:
+        conn.close()
+
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Try moving the past reservation to a future date
+    future_date = (date.today() + timedelta(days=40)).isoformat()
+
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"reservation_date": future_date},
+        headers=headers
+    )
+
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "conflict"
+
+    # Verify the original reservation was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "confirmed"
+    assert check.json["reservation_date"] == (
+        date.today() - timedelta(days=2)
+    ).isoformat()
+
+# Test that PATCH requires authentication
+def test_update_without_token(client):
+
+    response = client.patch(
+        "/api/v1/reservations/1",
+        json={"party_size": 2}
+    )
+
+    assert response.status_code == 401
+
+# Test that PATCH rejects a negative party size
+def test_update_invalid_party_size(client, auth_headers, reservation_data):
+
+    # Create a valid reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Try changing the party size to a negative number
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": -2},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "invalid_input"
+
+    # Verify the original party size was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["party_size"] == reservation_data["party_size"]
+    assert check.json["status"] == "confirmed"
