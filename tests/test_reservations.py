@@ -1053,3 +1053,46 @@ def test_staff_update_reservation(
     assert check.status_code == 200
     assert check.json["party_size"] == 2
     assert check.json["status"] == "confirmed"
+
+# Test that a cancelled reservation cannot be updated
+def test_update_cancelled_reservation(
+    client, auth_headers, reservation_data
+):
+
+    # Create a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Cancel the reservation
+    cancelled = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert cancelled.status_code == 200
+
+    # Try updating the cancelled reservation
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": 2},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "conflict"
+
+    # Verify the reservation remains cancelled
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "cancelled"
+    assert check.json["party_size"] == reservation_data["party_size"]
