@@ -971,3 +971,15 @@ def test_update_invalid_field(client, auth_headers, reservation_data):
 
     assert check.status_code == 200
     assert check.json["status"] == "confirmed"
+
+# Test that a nonexistent reservation cannot be updated
+def test_update_nonexistent_reservation(client, auth_headers):
+
+    response = client.patch(
+        "/api/v1/reservations/999999999",
+        json={"party_size": 2},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 404
+    assert response.json["error"]["code"] == "not_found"
