@@ -819,3 +819,41 @@ def test_update_reservation_slot(client, auth_headers, reservation_data):
     assert check.json["table_id"] == reservation_data["table_id"]
     assert check.json["party_size"] == reservation_data["party_size"]
     assert check.json["reservation_date"] == reservation_data["reservation_date"]
+
+# Test that a customer can change their reservation date
+def test_update_reservation_date(client, auth_headers, reservation_data):
+
+    # Create a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Move the reservation one day later
+    original_date = date.fromisoformat(reservation_data["reservation_date"])
+    new_date = (original_date + timedelta(days=1)).isoformat()
+
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"reservation_date": new_date},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["reservation_date"] == new_date
+
+    # Verify the new date was saved
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["reservation_date"] == new_date
+    assert check.json["table_id"] == reservation_data["table_id"]
+    assert check.json["slot_id"] == reservation_data["slot_id"]
+    assert check.json["party_size"] == reservation_data["party_size"]
