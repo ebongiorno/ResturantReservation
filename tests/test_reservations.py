@@ -983,3 +983,38 @@ def test_update_nonexistent_reservation(client, auth_headers):
 
     assert response.status_code == 404
     assert response.json["error"]["code"] == "not_found"
+
+# Test that a customer cannot update another customer's reservation
+def test_update_other_customer_reservation(
+    client, auth_headers, other_customer_headers, reservation_data
+):
+
+    # Customer A creates a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Customer B tries to update Customer A's reservation
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": 2},
+        headers=other_customer_headers
+    )
+
+    assert response.status_code == 403
+    assert response.json["error"]["code"] == "forbidden"
+
+    # Verify Customer A's reservation was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["party_size"] == reservation_data["party_size"]
+    assert check.json["status"] == "confirmed"
