@@ -905,3 +905,37 @@ def test_update_reservation_conflict(
     assert check.status_code == 200
     assert check.json["table_id"] == 1
     assert check.json["status"] == "confirmed"
+
+# Test that PATCH rejects a party size exceeding table capacity
+def test_update_exceeds_table_capacity(
+    client, auth_headers, reservation_data
+):
+
+    # Create a reservation at Table 3 (capacity 4)
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Try increasing the party size to 5
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": 5},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "invalid_input"
+
+    # Verify the original party size was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["party_size"] == 4
