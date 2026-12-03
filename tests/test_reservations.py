@@ -578,3 +578,14 @@ def test_cancel_already_cancelled(client, auth_headers, reservation_data):
     assert first.status_code == 200
     assert second.status_code == 409
     assert second.json["error"]["code"] == "conflict"
+
+# Test that a nonexistent reservation cannot be cancelled
+def test_cancel_nonexistent_reservation(client, auth_headers):
+
+    response = client.delete(
+        "/api/v1/reservations/999999999",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 404
+    assert response.json["error"]["code"] == "not_found"
