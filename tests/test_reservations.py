@@ -1018,3 +1018,38 @@ def test_update_other_customer_reservation(
     assert check.status_code == 200
     assert check.json["party_size"] == reservation_data["party_size"]
     assert check.json["status"] == "confirmed"
+
+# Test that staff can update a customer's reservation
+def test_staff_update_reservation(
+    client, staff_headers, other_customer_headers, reservation_data
+):
+
+    # Customer creates a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=other_customer_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Staff updates the customer's party size
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"party_size": 2},
+        headers=staff_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["party_size"] == 2
+
+    # Customer verifies the update was saved
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=other_customer_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["party_size"] == 2
+    assert check.json["status"] == "confirmed"
