@@ -1,5 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from datetime import date, timedelta
+from flask_jwt_extended import decode_token
+from app.db import get_db
 
 # =========================================
 # POST endpoint tests
@@ -488,3 +491,60 @@ def test_cancel_reservation(client, auth_headers, reservation_data):
     assert check.status_code == 200
     assert check.json["status"] == "cancelled"
 
+
+# Test that past reservations cannot be cancelled
+def test_cancel_past_reservation(app, client, token):
+
+    # Get the test customer's ID from their JWT
+    with app.app_context():
+        user_id = int(decode_token(token)["sub"])
+
+    # Insert a past reservation directly into the test database
+    conn = get_db()
+
+    try:
+        assert conn.database == "restaurant_test_db"
+        cursor = conn.cursor()
+
+        try:
+            cursor.execute(
+                """
+                INSERT INTO reservations
+                    (user_id, table_id, slot_id,
+                     reservation_date, party_size, status)
+                VALUES (%s, %s, %s, %s, %s, 'confirmed')
+                """,
+                (
+                    user_id,
+                    3,
+                    2,
+                    date.today() - timedelta(days=2),
+                    4
+                )
+            )
+
+            reservation_id = cursor.lastrowid
+            conn.commit()
+
+        finally:
+            cursor.close()
+    finally:
+        conn.close()
+
+    # Attempt to cancel the past reservation
+    response = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "conflict"
+
+    # Verify the reservation was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "confirmed"
