@@ -1096,3 +1096,68 @@ def test_update_cancelled_reservation(
     assert check.status_code == 200
     assert check.json["status"] == "cancelled"
     assert check.json["party_size"] == reservation_data["party_size"]
+
+# Test that a past reservation cannot be moved to a future date
+def test_update_past_reservation(app, client, token):
+
+    # Get the test customer's ID
+    with app.app_context():
+        user_id = int(decode_token(token)["sub"])
+
+    # Insert a past reservation directly into MySQL
+    conn = get_db()
+
+    try:
+        assert conn.database == "restaurant_test_db"
+        cursor = conn.cursor()
+
+        try:
+            cursor.execute(
+                """
+                INSERT INTO reservations
+                    (user_id, table_id, slot_id,
+                     reservation_date, party_size, status)
+                VALUES (%s, %s, %s, %s, %s, 'confirmed')
+                """,
+                (
+                    user_id,
+                    3,
+                    2,
+                    date.today() - timedelta(days=2),
+                    4
+                )
+            )
+
+            reservation_id = cursor.lastrowid
+            conn.commit()
+
+        finally:
+            cursor.close()
+    finally:
+        conn.close()
+
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Try moving the past reservation to a future date
+    future_date = (date.today() + timedelta(days=40)).isoformat()
+
+    response = client.patch(
+        f"/api/v1/reservations/{reservation_id}",
+        json={"reservation_date": future_date},
+        headers=headers
+    )
+
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "conflict"
+
+    # Verify the original reservation was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "confirmed"
+    assert check.json["reservation_date"] == (
+        date.today() - timedelta(days=2)
+    ).isoformat()
