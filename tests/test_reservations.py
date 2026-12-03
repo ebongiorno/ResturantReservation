@@ -622,3 +622,36 @@ def test_cancel_other_customer_reservation(
 
     assert check.status_code == 200
     assert check.json["status"] == "confirmed"
+
+# Test that staff can cancel a customer's reservation
+def test_staff_cancel_reservation(
+    client, staff_headers, other_customer_headers, reservation_data
+):
+
+    # Customer creates a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=other_customer_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Staff cancels the customer's reservation
+    response = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=staff_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["status"] == "cancelled"
+
+    # Customer verifies the reservation was cancelled
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=other_customer_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "cancelled"
