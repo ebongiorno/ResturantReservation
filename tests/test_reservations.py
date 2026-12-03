@@ -1,5 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from datetime import date, timedelta
+from flask_jwt_extended import decode_token
+from app.db import get_db
 
 # =========================================
 # POST endpoint tests
@@ -449,3 +452,258 @@ def test_get_without_token(client):
     )
 
     assert response.status_code == 401
+
+
+# =========================================
+# DELETE endpoint tests
+# =========================================
+
+
+# Test that a customer can cancel their own reservation
+def test_cancel_reservation(client, auth_headers, reservation_data):
+
+    # Create a reservation first
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+
+    reservation_id = created.json["id"]
+
+    # Cancel the reservation
+    response = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["status"] == "cancelled"
+
+    # Verify the reservation was actually updated
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "cancelled"
+
+
+# Test that past reservations cannot be cancelled
+def test_cancel_past_reservation(app, client, token):
+
+    # Get the test customer's ID from their JWT
+    with app.app_context():
+        user_id = int(decode_token(token)["sub"])
+
+    # Insert a past reservation directly into the test database
+    conn = get_db()
+
+    try:
+        assert conn.database == "restaurant_test_db"
+        cursor = conn.cursor()
+
+        try:
+            cursor.execute(
+                """
+                INSERT INTO reservations
+                    (user_id, table_id, slot_id,
+                     reservation_date, party_size, status)
+                VALUES (%s, %s, %s, %s, %s, 'confirmed')
+                """,
+                (
+                    user_id,
+                    3,
+                    2,
+                    date.today() - timedelta(days=2),
+                    4
+                )
+            )
+
+            reservation_id = cursor.lastrowid
+            conn.commit()
+
+        finally:
+            cursor.close()
+    finally:
+        conn.close()
+
+    # Attempt to cancel the past reservation
+    response = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "conflict"
+
+    # Verify the reservation was not changed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "confirmed"
+
+
+# Test that an already-cancelled reservation cannot be cancelled again
+def test_cancel_already_cancelled(client, auth_headers, reservation_data):
+
+    # Create a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Cancel the reservation
+    first = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    # Try cancelling the same reservation again
+    second = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 409
+    assert second.json["error"]["code"] == "conflict"
+
+# Test that a nonexistent reservation cannot be cancelled
+def test_cancel_nonexistent_reservation(client, auth_headers):
+
+    response = client.delete(
+        "/api/v1/reservations/999999999",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 404
+    assert response.json["error"]["code"] == "not_found"
+
+# Test that a customer cannot cancel another customer's reservation
+def test_cancel_other_customer_reservation(
+    client, auth_headers, other_customer_headers, reservation_data
+):
+
+    # Customer A creates a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Customer B tries to cancel Customer A's reservation
+    response = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=other_customer_headers
+    )
+
+    assert response.status_code == 403
+    assert response.json["error"]["code"] == "forbidden"
+
+    # Verify Customer A's reservation is still confirmed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "confirmed"
+
+# Test that staff can cancel a customer's reservation
+def test_staff_cancel_reservation(
+    client, staff_headers, other_customer_headers, reservation_data
+):
+
+    # Customer creates a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=other_customer_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Staff cancels the customer's reservation
+    response = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=staff_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["status"] == "cancelled"
+
+    # Customer verifies the reservation was cancelled
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=other_customer_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "cancelled"
+
+# Test that DELETE requires authentication
+def test_cancel_without_token(client):
+
+    response = client.delete(
+        "/api/v1/reservations/1"
+    )
+
+    assert response.status_code == 401
+
+# Test that cancelling a reservation frees the table
+def test_table_available_after_cancellation(
+    client, auth_headers, other_customer_headers, reservation_data
+):
+
+    # Customer A creates a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Customer B tries to book the same table and time
+    blocked = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=other_customer_headers
+    )
+
+    assert blocked.status_code == 409
+
+    # Customer A cancels their reservation
+    cancelled = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert cancelled.status_code == 200
+
+    # Customer B tries again after cancellation
+    new_booking = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=other_customer_headers
+    )
+
+    assert new_booking.status_code == 201
+    assert new_booking.json["status"] == "confirmed"
+    assert new_booking.json["id"] != reservation_id
