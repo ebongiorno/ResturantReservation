@@ -664,3 +664,46 @@ def test_cancel_without_token(client):
     )
 
     assert response.status_code == 401
+
+# Test that cancelling a reservation frees the table
+def test_table_available_after_cancellation(
+    client, auth_headers, other_customer_headers, reservation_data
+):
+
+    # Customer A creates a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Customer B tries to book the same table and time
+    blocked = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=other_customer_headers
+    )
+
+    assert blocked.status_code == 409
+
+    # Customer A cancels their reservation
+    cancelled = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert cancelled.status_code == 200
+
+    # Customer B tries again after cancellation
+    new_booking = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=other_customer_headers
+    )
+
+    assert new_booking.status_code == 201
+    assert new_booking.json["status"] == "confirmed"
+    assert new_booking.json["id"] != reservation_id
