@@ -589,3 +589,36 @@ def test_cancel_nonexistent_reservation(client, auth_headers):
 
     assert response.status_code == 404
     assert response.json["error"]["code"] == "not_found"
+
+# Test that a customer cannot cancel another customer's reservation
+def test_cancel_other_customer_reservation(
+    client, auth_headers, other_customer_headers, reservation_data
+):
+
+    # Customer A creates a reservation
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+    reservation_id = created.json["id"]
+
+    # Customer B tries to cancel Customer A's reservation
+    response = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=other_customer_headers
+    )
+
+    assert response.status_code == 403
+    assert response.json["error"]["code"] == "forbidden"
+
+    # Verify Customer A's reservation is still confirmed
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "confirmed"
