@@ -449,3 +449,42 @@ def test_get_without_token(client):
     )
 
     assert response.status_code == 401
+
+
+# =========================================
+# DELETE endpoint tests
+# =========================================
+
+
+# Test that a customer can cancel their own reservation
+def test_cancel_reservation(client, auth_headers, reservation_data):
+
+    # Create a reservation first
+    created = client.post(
+        "/api/v1/reservations",
+        json=reservation_data,
+        headers=auth_headers
+    )
+
+    assert created.status_code == 201
+
+    reservation_id = created.json["id"]
+
+    # Cancel the reservation
+    response = client.delete(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json["status"] == "cancelled"
+
+    # Verify the reservation was actually updated
+    check = client.get(
+        f"/api/v1/reservations/{reservation_id}",
+        headers=auth_headers
+    )
+
+    assert check.status_code == 200
+    assert check.json["status"] == "cancelled"
+
