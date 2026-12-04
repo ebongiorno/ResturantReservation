@@ -192,10 +192,9 @@ def other_customer_headers(app):
         conn.close()
 
 
-# ---------------------------------------------------------------------------
-# Shared test database setup + general-purpose fixtures (waitlist/integration)
-# ---------------------------------------------------------------------------
-
+# =========================================
+# Shared test database and fixtures
+# =========================================
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -205,17 +204,18 @@ def _connect(database=None):
         port=int(os.getenv("DB_PORT", "3306")),
         user=os.getenv("DB_USER"),
         password=os.getenv("DB_PASSWORD"),
-        database=database,
+        database=database
     )
 
 
+# Split a .sql file into statements
+# Skips comments, CREATE DATABASE and USE, since tests always use TEST_DB
 def _sql_statements(path):
-    """Split a .sql file into statements, skipping comments, CREATE DATABASE
-    and USE (tests always use TEST_DB)."""
     lines = [
         line for line in path.read_text(encoding="utf-8").splitlines()
         if not line.strip().startswith(("#", "--"))
     ]
+
     for statement in "\n".join(lines).split(";"):
         statement = statement.strip()
         if statement and not statement.upper().startswith(
@@ -224,46 +224,54 @@ def _sql_statements(path):
             yield statement
 
 
+# Rebuild the test database from schema.sql and seed.sql once per run,
+# so tests work on a new machine and always match the current schema
+# The normal database (DB_NAME) is never touched
 @pytest.fixture(scope="session", autouse=True)
 def _build_test_database():
-    """Rebuild TEST_DB from database/schema.sql + database/seed.sql once per
-    pytest run, so tests work on a fresh machine and always match the
-    current schema. The normal database (DB_NAME) is never touched."""
     if os.getenv("DB_NAME", "restaurant_db") == TEST_DB:
         raise RuntimeError("DB_NAME in .env must not be the test database")
 
     try:
         conn = _connect()
     except mysql.connector.Error as exc:
-        pytest.exit(f"Cannot connect to MySQL with the DB_* settings in "
-                    f".env: {exc}", returncode=1)
+        pytest.exit(
+            f"Cannot connect to MySQL with the DB_* settings in .env: {exc}",
+            returncode=1
+        )
 
     cursor = conn.cursor()
     cursor.execute(f"DROP DATABASE IF EXISTS `{TEST_DB}`")
     cursor.execute(f"CREATE DATABASE `{TEST_DB}`")
     cursor.execute(f"USE `{TEST_DB}`")
+
     for sql_file in ("schema.sql", "seed.sql"):
         for statement in _sql_statements(ROOT / "database" / sql_file):
             cursor.execute(statement)
+
     conn.commit()
     cursor.close()
     conn.close()
 
 
+# Run SQL directly on the test database to set up or check data
 class _TestDB:
-    """Run SQL directly against TEST_DB to arrange or check data."""
 
     def __init__(self):
         self.conn = _connect(TEST_DB)
 
+    # Returns the rows as dictionaries
     def query(self, sql, params=()):
         cursor = self.conn.cursor(dictionary=True)
         cursor.execute(sql, params)
         rows = cursor.fetchall()
         cursor.close()
-        self.conn.commit()  # end the read snapshot so later reads are fresh
+
+        # End the read snapshot so later reads see new data
+        self.conn.commit()
         return rows
 
+    # Returns the id of the inserted row
     def execute(self, sql, params=()):
         cursor = self.conn.cursor()
         cursor.execute(sql, params)
@@ -278,49 +286,61 @@ class _TestDB:
 
 @pytest.fixture
 def db():
-    """db.query(sql, params) -> rows; db.execute(sql, params) -> lastrowid."""
     helper = _TestDB()
     yield helper
     helper.close()
 
 
+# make_user("customer") or make_user("staff") creates a user and returns
+# their id, email, password, role, token and headers
+# Their reservations and waitlist entries are deleted after the test
 @pytest.fixture
 def make_user(app, db):
-    """make_user(role="customer") -> dict with id, email, role, token, headers.
-
-    Everything the created users own (reservations, waitlist entries) is
-    deleted after the test, the same cleanup approach as the fixtures above.
-    """
     created_ids = []
 
     def _make_user(role="customer", password="test-password"):
         email = f"{role}-{uuid.uuid4().hex}@example.invalid"
+
         user_id = db.execute(
-            "INSERT INTO users (name, email, password_hash, role) "
-            "VALUES (%s, %s, %s, %s)",
-            (f"Test {role.title()}", email,
-             generate_password_hash(password), role),
+            """
+            INSERT INTO users
+                (name, email, password_hash, role)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (
+                f"Test {role.title()}",
+                email,
+                generate_password_hash(password),
+                role
+            )
         )
         created_ids.append(user_id)
+
         with app.app_context():
             token = create_access_token(
-                identity=str(user_id), additional_claims={"role": role}
+                identity=str(user_id),
+                additional_claims={"role": role}
             )
+
         return {
             "id": user_id,
             "email": email,
             "password": password,
             "role": role,
             "token": token,
-            "headers": {"Authorization": f"Bearer {token}"},
+            "headers": {"Authorization": f"Bearer {token}"}
         }
 
     yield _make_user
 
-    for table in ("reservations", "waitlist_entries", "users"):
-        column = "id" if table == "users" else "user_id"
-        for user_id in created_ids:
-            db.execute(f"DELETE FROM {table} WHERE {column} = %s", (user_id,))
+    # Delete records belonging to the created users
+    for user_id in created_ids:
+        db.execute("DELETE FROM reservations WHERE user_id = %s", (user_id,))
+        db.execute(
+            "DELETE FROM waitlist_entries WHERE user_id = %s",
+            (user_id,)
+        )
+        db.execute("DELETE FROM users WHERE id = %s", (user_id,))
 
 
 @pytest.fixture
@@ -328,6 +348,7 @@ def customer(make_user):
     return make_user("customer")
 
 
+# A second customer for ownership tests
 @pytest.fixture
 def other_customer(make_user):
     return make_user("customer")
@@ -338,7 +359,7 @@ def staff(make_user):
     return make_user("staff")
 
 
+# A date one week from today
 @pytest.fixture
 def future_date():
-    """An ISO date one week from today."""
     return (date.today() + timedelta(days=7)).isoformat()
