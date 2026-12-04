@@ -1,6 +1,6 @@
 
 from flask import Blueprint, jsonify, request
-from flask_jwt_extended import jwt_required, get_jwt
+from flask_jwt_extended import jwt_required, current_user
 from mysql.connector import IntegrityError
 
 from app.db import get_db
@@ -9,8 +9,7 @@ tables_bp = Blueprint("tables", __name__, url_prefix="/api/v1/tables")
 
 
 def staff_only():
-    # Note: Role should be stored in the JWT by an authentication mod
-    return get_jwt().get("role") == "staff"
+    return current_user["role"] == "staff"
 
 
 def valid_number(value):

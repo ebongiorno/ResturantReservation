@@ -104,3 +104,9 @@ CREATE TABLE waitlist_entries (
         id
         )
 );
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    token_id CHAR(36) PRIMARY KEY,
+    expires_at BIGINT UNSIGNED NOT NULL,
+    INDEX idx_revoked_token_expiry (expires_at)
+);

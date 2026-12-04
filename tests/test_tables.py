@@ -9,43 +9,14 @@ from mysql.connector import IntegrityError
 from app import create_app
 
 
-
 @pytest.fixture
-def app():
-    # Use Flask's test client without starting the server
-    app = create_app()
-    app.config["TESTING"] = True
-    return app
+def staff_headers(staff):
+    return staff["headers"]
 
 
 @pytest.fixture
-def client(app):
-    return app.test_client()
-
-
-@pytest.fixture
-def staff_headers(app):
-    # Make a staff token for testing protected routes
-    with app.app_context():
-        token = create_access_token(
-            identity="1",
-            additional_claims={"role": "staff"}
-        )
-    return {"Authorization": f"Bearer {token}"}
-
-
-@pytest.fixture
-def customer_headers(app):
-    with app.app_context():
-        token = create_access_token(
-            identity="2",
-            additional_claims={"role": "customer"}
-        )
-    return {"Authorization": f"Bearer {token}"}
-
-
-
-
+def customer_headers(customer):
+    return customer["headers"]
 
 
 @pytest.fixture
@@ -82,7 +53,6 @@ def test_list_tables(client, fake_db):
     "?per_page=0",
     "?page=abc",
     "?per_page=101"])
-
 def test_invalid_pagination(client, query):
     response = client.get(f"/api/v1/tables{query}")
 
@@ -148,8 +118,6 @@ def test_create_as_customer(client, customer_headers):
     assert response.status_code == 403
 
 
-
-
 @pytest.mark.parametrize("body", [
     {"table_number": 7, "capacity": 0},
     {"table_number": -1, "capacity": 4},
@@ -197,6 +165,7 @@ def test_update_table(client, staff_headers, fake_db):
     assert response.json["capacity"] == 6
     db.commit.assert_called_once()
 
+
 def test_update_missing_table(client, staff_headers, fake_db):
     db, cursor = fake_db
     cursor.rowcount = 0
@@ -238,7 +207,6 @@ def test_delete_missing_table(client, staff_headers, fake_db):
     )
     assert response.status_code == 404
     db.rollback.assert_called_once()
-
 
 
 @pytest.mark.parametrize("method,path,body", [
