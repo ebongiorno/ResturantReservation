@@ -1,301 +1,442 @@
 # Restaurant Reservation & Waitlist API
 
-**CPSC 449 — Web Back-End Engineering · Fall 2026**
+CPSC 449 — Web Back-End Engineering | Fall 2026
 
-A Flask + MySQL REST API for **one restaurant**. Customers can register, sign in, browse restaurant tables, make/change/cancel reservations, and join a waitlist when no suitable table is available. Staff can manage tables, inspect reservations and the waitlist, and promote waiting customers. This is a backend-only project; use curl or Postman rather than a website.
-
-Repository: https://github.com/ebongiorno/ResturantReservation
+A Python/Flask REST API for a **single restaurant**. Customers can register, log in, reserve a specific table for a fixed time slot, change or cancel their reservations, and join a waitlist when the slot is full. Staff can manage tables, see and change every reservation, view the waitlist and promote the next waiting party. This repository contains the back end only; use curl or Postman to send requests.
 
 ## Requirements
 
-- Python **3.12+** (check with `python --version` after activating the virtual environment)
-- MySQL Server **8.0+**, running locally (default port 3306)
-- Git, and the MySQL command-line client (`mysql`) on your PATH
-- Python packages from `requirements.txt`: Flask, Flask-JWT-Extended, mysql-connector-python, python-dotenv, pytest, tzdata
+- Python **3.12+**
+- MySQL Server **8.0+** (running locally on port 3306 by default)
+- Git
+- Dependencies from `requirements.txt`: `Flask`, `Flask-JWT-Extended`, `mysql-connector-python`, `python-dotenv`, `pytest`, `tzdata`
 
-## 1. Clone and install (Windows CMD)
+## 1. Clone and install dependencies
+
+In **Windows Command Prompt**, from the directory where you want the project:
 
 ```cmd
 git clone https://github.com/ebongiorno/ResturantReservation.git
 cd ResturantReservation
 py -m venv .venv
 .venv\Scripts\activate
-python --version
 python -m pip install -r requirements.txt
 ```
 
-If your default Python is older than 3.12, install a supported version and use the matching launcher when creating the virtual environment (for example `py -3.14 -m venv .venv`). In PowerShell, activate with `.\.venv\Scripts\Activate.ps1` instead.
+In **PowerShell**, activate with `.\.venv\Scripts\Activate.ps1` instead. All other commands in this README are written for **Command Prompt**.
 
-If the repository is already cloned, fetch changes on the appropriate branch; on `main`, use `git pull origin main` after saving your local work.
+## 2. Configure environment variables
 
-## 2. Configure local secrets
+Copy the example file to a private local `.env`:
 
 ```cmd
 copy .env.example .env
 ```
 
-Edit `.env` to match your local MySQL installation:
+Fill in the settings using **your own** local MySQL credentials:
 
 ```dotenv
 DB_HOST=localhost
 DB_PORT=3306
 DB_USER=root
-DB_PASSWORD=your_local_mysql_password
+DB_PASSWORD=replace_with_your_local_password
 DB_NAME=restaurant_db
-JWT_SECRET_KEY=replace_with_a_long_random_secret
+JWT_SECRET_KEY=replace_with_a_random_secret
 ```
 
-Generate a suitable signing secret locally:
+Generate a secret with `python -c "import secrets; print(secrets.token_hex(32))"` and paste the result as `JWT_SECRET_KEY`. Do **not** commit `.env`, passwords, or JWT secrets. `.env` is already listed in `.gitignore`.
+
+## 3. Create and seed the database
+
+Start MySQL Server, then run these from the **repository root** in Command Prompt. Enter your MySQL password when prompted.
 
 ```cmd
-python -c "import secrets; print(secrets.token_hex(32))"
+mysql -u root -p < database\schema.sql
+mysql -u root -p < database\seed.sql
 ```
 
-Copy the generated value into `.env`. **Never commit `.env`, credentials, access tokens, or database exports containing real account details.** A dedicated non-root MySQL account is preferable outside local development.
-
-## 3. Create and seed MySQL
-
-Start MySQL first. On Windows, if the service is named `MySQL80`, run `net start MySQL80` from an **administrator** CMD window; otherwise start the service by its installed name.
-
-From the repository root:
+Check that it worked:
 
 ```cmd
-mysql -u root -p -e "SOURCE database/schema.sql"
-mysql -u root -p -e "SOURCE database/seed.sql"
+mysql -u root -p -e "USE restaurant_db; SHOW TABLES;"
 ```
 
-Enter the password when prompted. The schema creates `restaurant_db` with **six tables**: `users`, `restaurant_tables`, `time_slots`, `reservations`, `waitlist_entries`, and `revoked_tokens`. Seeding inserts six physical tables (capacities 2, 2, 4, 4, 6, 8) and three fixed time slots (17:00, 18:30, 20:00). Run the seed script only once on a fresh database to avoid duplicate-key errors.
+Expected tables: `reservations`, `restaurant_tables`, `revoked_tokens`, `time_slots`, `users`, `waitlist_entries`. The seed data adds **six restaurant tables** (capacities 2, 2, 4, 4, 6 and 8) and **three fixed time slots** (5:00 PM, 6:30 PM and 8:00 PM).
 
-To inspect several queries without re-entering the password, open one interactive session:
+- **`mysql` is not recognized:** the MySQL folder isn't on your PATH. Use the full path instead, for example `"C:\Program Files\MySQL\MySQL Server 9.4\bin\mysql.exe" -u root -p < database\schema.sql` (change `9.4` to your version). Or, in **MySQL Workbench**, use *File → Open SQL Script*, open `database/schema.sql`, click the lightning bolt to run it, then do the same for `database/seed.sql`.
+- **To start over** with an empty database, run `mysql -u root -p -e "DROP DATABASE restaurant_db;"` and then both commands above again. `seed.sql` should only be run once on a fresh database.
+- Use the `<` form shown above. `mysql -e "SOURCE ..."` does not work on every MySQL version.
 
-```cmd
-mysql -u root -p
-```
+## 4. Verify the Python database connection
 
-Then:
-
-```sql
-USE restaurant_db;
-SHOW TABLES;
-SELECT * FROM restaurant_tables;
-SELECT * FROM time_slots;
-```
-
-**Existing databases:** Pulling a changed schema file does *not* alter an already-created MySQL database. In particular, the logout feature requires `revoked_tokens`. If your database predates its addition, create it once:
-
-```sql
-USE restaurant_db;
-CREATE TABLE IF NOT EXISTS revoked_tokens (
-    token_id CHAR(36) PRIMARY KEY,
-    expires_at BIGINT UNSIGNED NOT NULL,
-    INDEX idx_revoked_token_expiry (expires_at)
-);
-```
-
-Do not rerun the full `schema.sql` blindly on an existing database: most CREATE TABLE statements are not idempotent.
-
-## 4. Start the application
-
-With `.venv` activated, from the repository root:
+From the repository root with the virtual environment activated:
 
 ```cmd
 python -c "from app.db import get_db; db = get_db(); print('Connected to:', db.database); db.close()"
+```
+
+Expected output:
+
+```text
+Connected to: restaurant_db
+```
+
+## 5. Run the Flask API
+
+```cmd
 python -m flask --app app:create_app run --debug
 ```
 
-The development API listens at **http://127.0.0.1:5000**. Keep this CMD window open, then use a **second** CMD window for requests. The application factory in `app/__init__.py` configures JWT authentication, shared error handling, and the authentication, tables, reservations, and waitlist Blueprints. The `app/db.py` helper connects to MySQL using `.env` settings. The Flask debug server is for local development, not production.
+The API runs at `http://127.0.0.1:5000`. Leave this window open and send requests from a **second** Command Prompt window. Do not use Flask's development server in production.
 
-## 5. API summary
+## 6. Create a staff account
 
-All endpoints use `/api/v1` and JSON; protected routes require `Authorization: Bearer <TOKEN>`.
+Registration always creates a **customer**, so nobody can make themselves staff. To get a staff account, register normally (see section 8), then change the role in MySQL:
 
-| Method | Endpoint | Access | Behavior |
+```cmd
+mysql -u root -p -e "UPDATE restaurant_db.users SET role = 'staff' WHERE email = 'staff@example.com';"
+```
+
+Then log in as that user to get a staff token.
+
+## 7. API routes and permissions
+
+All routes are prefixed with `/api/v1`. Requests and responses use JSON. Protected routes need a JWT from `POST /api/v1/auth/login` in the header `Authorization: Bearer <TOKEN>`.
+
+| Method | Route | Action | Access |
 |---|---|---|---|
-| POST | `/api/v1/auth/register` | Public | Create a customer account (201) |
-| POST | `/api/v1/auth/login` | Public | Verify credentials; return JWT (200) |
-| GET | `/api/v1/auth/me` | Logged in | Return current account (200) |
-| POST | `/api/v1/auth/logout` | Logged in | Revoke current JWT (204) |
-| GET | `/api/v1/tables` | Public | Paginated table list (200) |
-| GET | `/api/v1/tables/{id}` | Public | Retrieve one table (200) |
-| POST | `/api/v1/tables` | Staff | Create a table (201) |
-| PUT | `/api/v1/tables/{id}` | Staff | Replace table number and capacity (200) |
-| DELETE | `/api/v1/tables/{id}` | Staff | **Deactivate** table, preserving the row (204) |
-| GET | `/api/v1/reservations` | Logged in | Customer's permitted reservations / all for staff; paginated (200) |
-| GET | `/api/v1/reservations/{id}` | Owner / staff | Retrieve one reservation (200) |
-| POST | `/api/v1/reservations` | Customer | Confirm a booking (201) |
-| PATCH | `/api/v1/reservations/{id}` | Owner / staff | **Partially update** a booking (200) |
-| DELETE | `/api/v1/reservations/{id}` | Owner / staff | **Cancel** booking, retaining history (200) |
-| POST | `/api/v1/waitlist` | Customer | Join when no fitting active table is free (201) |
-| GET | `/api/v1/waitlist` | Staff | Paginated/filterable queue (200) |
-| DELETE | `/api/v1/waitlist/{id}` | Owner / staff | Mark waitlist entry removed (200) |
-| POST | `/api/v1/waitlist/promote` | Staff | Convert eligible waitlist entry to confirmed booking (201) |
+| POST | `/api/v1/auth/register` | Create a customer account | Public |
+| POST | `/api/v1/auth/login` | Log in and get a token | Public |
+| GET | `/api/v1/auth/me` | View your own account | Logged in |
+| POST | `/api/v1/auth/logout` | Log out (the token stops working) | Logged in |
+| GET | `/api/v1/tables` | List tables (paginated) | Public |
+| GET | `/api/v1/tables/<id>` | Read one table | Public |
+| POST | `/api/v1/tables` | Create a table | Staff |
+| PUT | `/api/v1/tables/<id>` | Update a table | Staff |
+| DELETE | `/api/v1/tables/<id>` | Deactivate a table | Staff |
+| GET | `/api/v1/reservations` | List your reservations (all for staff, paginated) | Logged in |
+| POST | `/api/v1/reservations` | Book a table | Customer |
+| GET | `/api/v1/reservations/<id>` | Read one reservation | Owner or staff |
+| PATCH | `/api/v1/reservations/<id>` | Change table, slot, date or party size | Owner or staff |
+| DELETE | `/api/v1/reservations/<id>` | Cancel a reservation | Owner or staff |
+| POST | `/api/v1/waitlist` | Join the waitlist for a full slot | Customer |
+| GET | `/api/v1/waitlist` | List the waitlist (oldest first, paginated) | Staff |
+| DELETE | `/api/v1/waitlist/<id>` | Leave the waitlist | Owner or staff |
+| POST | `/api/v1/waitlist/promote` | Turn the next waiting party into a reservation | Staff |
 
-**Important:** Reservation modifications use **PATCH**, not PUT. Unlike table DELETE (204), reservation cancellation returns 200 and updates the status to `cancelled`.
+**Conventions:**
 
-### Error and consistency rules
+- **Errors** use the format `{"error": {"code": "conflict", "message": "Table already reserved"}}`. The tables endpoints currently return a shorter `{"error": "Table not found"}` for their own validation, permission and not-found errors.
+- **Status codes:** `200` OK, `201` created, `204` no content, `400` bad input, `401` missing, invalid, expired or logged-out token, `403` not allowed, `404` not found, `405` wrong method, `409` conflict (for example, a double booking).
+- **Pagination:** `?page=1&per_page=10` (maximum 100) on the tables, reservations and waitlist lists.
+- **Tokens expire after 15 minutes.** If requests start returning `401`, log in again.
+- Dates use `YYYY-MM-DD` and must not be in the past. Time slot ids are `1` (5:00 PM), `2` (6:30 PM) and `3` (8:00 PM).
 
-- Invalid data returns **400**, missing/invalid/revoked credentials **401**, insufficient permission **403**, nonexistent resources **404**, and conflicts such as duplicate table numbers or already-booked slots **409**.
-- Reservation and waitlist handlers use a structured error body, e.g. `{"error":{"code":"conflict","message":"Table already reserved"}}`; some table-handler validation/role errors currently use the shorter `{"error":"..."}` form. Do not assume every error response has identical JSON structure.
-- Customers may manage only their own records; staff can manage restaurant resources. Public registration always creates a **customer**, never a staff account. For local demos, an administrator can change an existing user role directly in MySQL.
-- Table capacity and party size must be positive; reservation code checks that the chosen table is active, is large enough, and is unbooked for the requested date and slot.
-- The `reservations` table uses a generated `active_table_id` and a composite UNIQUE constraint on (`active_table_id`, `reservation_date`, `slot_id`). Confirmed reservations cannot double-book the same table/slot; cancelled records remain but release the booking.
-- Waitlist entries use FIFO ordering by (`created_at`, `id`). Staff promotion confirms a booking and marks the entry `promoted` in one transaction.
-- `revoked_tokens` stores logged-out JWT IDs and their expiry times, so reusing a logged-out token fails authorization.
+## 8. Example requests
 
-## 6. Example API requests (Windows CMD)
+These examples run in **Command Prompt** while the API is running. Run them **in order** on a freshly seeded database: later examples use the ids created by earlier ones. They use the date `2027-06-15`; any future date works.
 
-All commands below assume Flask is running in a different terminal. Use **future dates**, active tables, and real IDs from your database. The `set` commands use CMD syntax (not PowerShell). These examples use `curl.exe` to avoid aliases in some shells.
+After each login, copy the `access_token` value from the response and save it with `set`. The token goes in place of `<paste access_token here>`, without quotes.
 
-### Authentication: register, login, account, logout
+### Accounts and login
 
-```cmd
-curl.exe -i -X POST http://127.0.0.1:5000/api/v1/auth/register -H "Content-Type: application/json" -d "{\"name\":\"Example Customer\",\"email\":\"example.customer@example.com\",\"password\":\"DemoPass123!\"}"
-```
-
-Public registration creates only customer accounts. To log in and **automatically capture the JWT** in CMD (without printing it in screenshots):
+**Register** three users. All of them start as customers (`201`):
 
 ```cmd
-for /f "delims=" %i in ('curl.exe -s -X POST http://127.0.0.1:5000/api/v1/auth/login -H "Content-Type: application/json" -d "{\"email\":\"example.customer@example.com\",\"password\":\"DemoPass123!\"}" ^| python -c "import sys,json; print(json.load(sys.stdin)['access_token'])"') do @set "TOKEN=%i"
+curl -X POST http://127.0.0.1:5000/api/v1/auth/register -H "Content-Type: application/json" -d "{\"name\":\"Ann Lee\",\"email\":\"ann@example.com\",\"password\":\"password123\"}"
+curl -X POST http://127.0.0.1:5000/api/v1/auth/register -H "Content-Type: application/json" -d "{\"name\":\"Ben Diaz\",\"email\":\"ben@example.com\",\"password\":\"password123\"}"
+curl -X POST http://127.0.0.1:5000/api/v1/auth/register -H "Content-Type: application/json" -d "{\"name\":\"Sam Staff\",\"email\":\"staff@example.com\",\"password\":\"password123\"}"
 ```
 
-Alternatively, run login alone, copy its `access_token`, and use `set "TOKEN=PASTE_TOKEN_HERE"`. (Inside a `.bat` script, replace `%i` with `%%i`.)
+```json
+{"email": "ann@example.com", "id": 1, "name": "Ann Lee", "role": "customer"}
+```
+
+Errors: `400` for a missing name, an invalid email or a password shorter than 8 characters; `409` if the email is already registered.
+
+Make Sam staff, as described in section 6:
 
 ```cmd
-curl.exe -i http://127.0.0.1:5000/api/v1/auth/me -H "Authorization: Bearer %TOKEN%"
+mysql -u root -p -e "UPDATE restaurant_db.users SET role = 'staff' WHERE email = 'staff@example.com';"
 ```
 
-**Logout (run this last when finished with the customer token):**
+**Log in** as each user (`200`) and save each token:
 
 ```cmd
-curl.exe -i -X POST http://127.0.0.1:5000/api/v1/auth/logout -H "Authorization: Bearer %TOKEN%"
+curl -X POST http://127.0.0.1:5000/api/v1/auth/login -H "Content-Type: application/json" -d "{\"email\":\"ann@example.com\",\"password\":\"password123\"}"
+set TOKEN=<paste access_token here>
+
+curl -X POST http://127.0.0.1:5000/api/v1/auth/login -H "Content-Type: application/json" -d "{\"email\":\"ben@example.com\",\"password\":\"password123\"}"
+set TOKEN2=<paste access_token here>
+
+curl -X POST http://127.0.0.1:5000/api/v1/auth/login -H "Content-Type: application/json" -d "{\"email\":\"staff@example.com\",\"password\":\"password123\"}"
+set STAFF_TOKEN=<paste access_token here>
 ```
 
-Reusing that token with `/api/v1/auth/me` should now return **401**.
-
-### Staff account for testing
-
-Register a second account through `/api/v1/auth/register` with `email=example.staff@example.com`, then from a local MySQL admin session:
-
-```sql
-USE restaurant_db;
-UPDATE users SET role = 'staff' WHERE email = 'example.staff@example.com';
+```json
+{"access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."}
 ```
 
-Log in with that account via `/api/v1/auth/login`, copy its returned token, and set `STAFF_TOKEN` in CMD:
+A wrong email or password returns `401`.
+
+**View your account** (`200`). The password hash is never returned:
 
 ```cmd
-set "STAFF_TOKEN=PASTE_STAFF_ACCESS_TOKEN_HERE"
+curl http://127.0.0.1:5000/api/v1/auth/me -H "Authorization: Bearer %TOKEN%"
 ```
 
-Do not expose this administrative promotion as a public endpoint. The following requests use `%TOKEN%` for a customer and `%STAFF_TOKEN%` for staff.
+```json
+{"email": "ann@example.com", "id": 1, "name": "Ann Lee", "role": "customer"}
+```
 
-### Tables: GET, POST, PUT, DELETE
+### Tables
+
+**List** (public, paginated, `200`):
 
 ```cmd
-curl.exe -i "http://127.0.0.1:5000/api/v1/tables?page=1&per_page=3"
-curl.exe -i http://127.0.0.1:5000/api/v1/tables/3
-curl.exe -i -X POST http://127.0.0.1:5000/api/v1/tables -H "Authorization: Bearer %STAFF_TOKEN%" -H "Content-Type: application/json" -d "{\"table_number\":90,\"capacity\":4}"
+curl "http://127.0.0.1:5000/api/v1/tables?page=1&per_page=3"
 ```
 
-Use the **ID returned by POST**, not the table number. Assuming the new row's ID is `7` (replace if different):
+```json
+{"data": [{"capacity": 2, "id": 1, "is_active": 1, "table_number": 1}, {"capacity": 2, "id": 2, "is_active": 1, "table_number": 2}, {"capacity": 4, "id": 3, "is_active": 1, "table_number": 3}], "page": 1, "per_page": 3, "total": 6}
+```
+
+**Read one** (public, `200`; `404` if it doesn't exist):
 
 ```cmd
-curl.exe -i -X PUT http://127.0.0.1:5000/api/v1/tables/7 -H "Authorization: Bearer %STAFF_TOKEN%" -H "Content-Type: application/json" -d "{\"table_number\":90,\"capacity\":6}"
-curl.exe -i -X DELETE http://127.0.0.1:5000/api/v1/tables/7 -H "Authorization: Bearer %STAFF_TOKEN%"
+curl http://127.0.0.1:5000/api/v1/tables/1
 ```
 
-To verify role restrictions, try the POST command with `%TOKEN%` (customer) instead: expected **403 Forbidden**.
-
-### Reservations: GET, POST, PATCH, DELETE
-
-Choose a future date that is not already reserved. These examples use `2027-03-20`, table ID 3, slot ID 1; change the date/IDs if needed.
+**Create** (staff, `201`; `409` if the table number exists; `403` for a customer):
 
 ```cmd
-curl.exe -i -X POST http://127.0.0.1:5000/api/v1/reservations -H "Authorization: Bearer %TOKEN%" -H "Content-Type: application/json" -d "{\"table_id\":3,\"slot_id\":1,\"reservation_date\":\"2027-03-20\",\"party_size\":2}"
-curl.exe -i "http://127.0.0.1:5000/api/v1/reservations?page=1&per_page=10" -H "Authorization: Bearer %TOKEN%"
+curl -X POST http://127.0.0.1:5000/api/v1/tables -H "Authorization: Bearer %STAFF_TOKEN%" -H "Content-Type: application/json" -d "{\"table_number\":7,\"capacity\":4}"
 ```
 
-Set `RES_ID` to the `id` returned by the successful POST, then:
+```json
+{"capacity": 4, "id": 7, "is_active": 1, "table_number": 7}
+```
+
+**Update** (staff, `200`):
 
 ```cmd
-set "RES_ID=PASTE_RETURNED_RESERVATION_ID"
-curl.exe -i http://127.0.0.1:5000/api/v1/reservations/%RES_ID% -H "Authorization: Bearer %TOKEN%"
-curl.exe -i -X PATCH http://127.0.0.1:5000/api/v1/reservations/%RES_ID% -H "Authorization: Bearer %TOKEN%" -H "Content-Type: application/json" -d "{\"party_size\":3}"
-curl.exe -i -X DELETE http://127.0.0.1:5000/api/v1/reservations/%RES_ID% -H "Authorization: Bearer %TOKEN%"
+curl -X PUT http://127.0.0.1:5000/api/v1/tables/7 -H "Authorization: Bearer %STAFF_TOKEN%" -H "Content-Type: application/json" -d "{\"table_number\":7,\"capacity\":6}"
 ```
 
-For a **409 double-booking example**, have a *different* customer attempt to POST the same table/date/slot **before** the first reservation is cancelled. The first confirmed reservation should return 201, and the conflicting request should return 409.
-
-### Waitlist: POST, GET, DELETE, promote
-
-Waitlist requests need a date/slot with **no active table large enough** for the requested party. With the original seed data, an 8-person booking occupies the only 8-seat table; while it is confirmed, another 8-person request can join the waitlist for that same date/slot.
+**Deactivate** (staff, `204` with no body). The row is kept but the table can no longer be booked:
 
 ```cmd
-curl.exe -i -X POST http://127.0.0.1:5000/api/v1/waitlist -H "Authorization: Bearer %TOKEN%" -H "Content-Type: application/json" -d "{\"reservation_date\":\"2027-04-20\",\"slot_id\":1,\"party_size\":8}"
-curl.exe -i "http://127.0.0.1:5000/api/v1/waitlist?date=2027-04-20&slot_id=1&status=waiting&page=1&per_page=10" -H "Authorization: Bearer %STAFF_TOKEN%"
+curl -X DELETE http://127.0.0.1:5000/api/v1/tables/7 -H "Authorization: Bearer %STAFF_TOKEN%"
 ```
 
-To **leave** the queue, set `WAIT_ID` to an ID returned by POST (this removes that entry, so use a separate waiting entry if you also want to demo promotion):
+### Reservations
+
+**Book** (customer, `201`). Ann books the only 8-seat table:
 
 ```cmd
-set "WAIT_ID=PASTE_WAITLIST_ENTRY_ID"
-curl.exe -i -X DELETE http://127.0.0.1:5000/api/v1/waitlist/%WAIT_ID% -H "Authorization: Bearer %TOKEN%"
+curl -X POST http://127.0.0.1:5000/api/v1/reservations -H "Authorization: Bearer %TOKEN%" -H "Content-Type: application/json" -d "{\"table_id\":6,\"slot_id\":3,\"reservation_date\":\"2027-06-15\",\"party_size\":8}"
 ```
 
-For **promotion**, keep a waiting entry and cancel the existing reservation to free a fitting table, then have staff run:
+```json
+{"id": 1, "party_size": 8, "reservation_date": "2027-06-15", "slot_id": 3, "status": "confirmed", "table_id": 6, "user_id": 1}
+```
+
+Errors:
+- `400`: bad fields, a past date, or a party bigger than the table.
+- `403`: staff account.
+- `404`: unknown table or slot.
+- `409`: the table is already booked for that date and slot.
+
+**List** your reservations (`200`). Staff see everyone's:
 
 ```cmd
-curl.exe -i -X POST http://127.0.0.1:5000/api/v1/waitlist/promote -H "Authorization: Bearer %STAFF_TOKEN%" -H "Content-Type: application/json" -d "{\"reservation_date\":\"2027-04-20\",\"slot_id\":1,\"table_id\":6}"
+curl "http://127.0.0.1:5000/api/v1/reservations?page=1&per_page=10" -H "Authorization: Bearer %TOKEN%"
 ```
 
-Expected promotion response: **201 Created**, containing `reservation.status = "confirmed"` and `waitlist_entry.status = "promoted"`. An unavailable table produces 409, and no eligible waiting entry can produce 404.
-
-## 7. Automated tests
-
-With MySQL running and `.env` configured:
+**Read one** (owner or staff, `200`; another customer gets `403`):
 
 ```cmd
-python -m pytest
+curl http://127.0.0.1:5000/api/v1/reservations/1 -H "Authorization: Bearer %TOKEN%"
 ```
 
-The team ran the full suite successfully: **126 passed** (December 2026 rehearsal). Individual modules can be tested, for example:
+**Change** any of `table_id`, `slot_id`, `reservation_date`, `party_size` (owner or staff, `200`). Fields you leave out keep their old values:
 
 ```cmd
-python -m pytest tests/test_tables.py -v
+curl -X PATCH http://127.0.0.1:5000/api/v1/reservations/1 -H "Authorization: Bearer %TOKEN%" -H "Content-Type: application/json" -d "{\"party_size\":7}"
 ```
 
-`tests/conftest.py` builds and uses a **separate `restaurant_test_db`**, recreating it for test sessions rather than modifying `restaurant_db`. The configured MySQL user must have permission to create/drop test databases. Some table-route tests mock database operations; reservation/waitlist tests use the isolated test configuration. Test results are not a substitute for manually validating auth and booking behavior against the development database.
+```json
+{"id": 1, "party_size": 7, "reservation_date": "2027-06-15", "slot_id": 3, "status": "confirmed", "table_id": 6, "user_id": 1}
+```
 
-## 8. Project structure
+Errors: `400` for an unknown field or bad value, and `409` for a cancelled or past reservation or a table that's already booked.
+
+**Cancel** — shown in the waitlist steps below.
+
+### Waitlist
+
+A customer can join only when **no active table big enough for their party is free** for that date and slot; otherwise the API returns `409` and they should book directly. Each date and slot has its own queue, oldest first. Each customer can have one waiting entry per date and slot. Leaving or being promoted keeps the row as history, with `status` set to `removed` or `promoted`.
+
+**Join** (customer, `201`). Ben wants the 8-seat table that Ann booked, so he joins the waitlist:
+
+```cmd
+curl -X POST http://127.0.0.1:5000/api/v1/waitlist -H "Authorization: Bearer %TOKEN2%" -H "Content-Type: application/json" -d "{\"reservation_date\":\"2027-06-15\",\"slot_id\":3,\"party_size\":8}"
+```
+
+```json
+{"created_at": "2026-12-04T18:53:47", "id": 1, "party_size": 8, "position": 1, "reservation_date": "2027-06-15", "slot_id": 3, "status": "waiting", "user_id": 2}
+```
+
+Errors:
+- `400`: bad fields, a past date, or a party bigger than every table.
+- `403`: staff account.
+- `404`: unknown slot.
+- `409`: a suitable table is free, or the customer is already waiting for this date and slot.
+
+**List** (staff, `200`). Optional filters: `date`, `slot_id`, `status` (`waiting` by default, `promoted`, `removed` or `all`), `page`, `per_page`. `position` is the entry's place in line, or `null` if it isn't waiting. Customers get `403`.
+
+```cmd
+curl "http://127.0.0.1:5000/api/v1/waitlist?date=2027-06-15&slot_id=3&page=1&per_page=10" -H "Authorization: Bearer %STAFF_TOKEN%"
+```
+
+```json
+{"page": 1, "per_page": 10, "total": 1, "waitlist": [{"created_at": "2026-12-04T18:53:47", "id": 1, "party_size": 8, "position": 1, "reservation_date": "2027-06-15", "slot_id": 3, "status": "waiting", "user_id": 2}]}
+```
+
+**Cancel a reservation** (owner or staff, `200`). Ann cancels, which frees the 8-seat table:
+
+```cmd
+curl -X DELETE http://127.0.0.1:5000/api/v1/reservations/1 -H "Authorization: Bearer %TOKEN%"
+```
+
+```json
+{"id": 1, "message": "Reservation cancelled successfully", "status": "cancelled"}
+```
+
+The reservation is kept with status `cancelled`. Cancelling twice, or cancelling a past reservation, returns `409`.
+
+**Promote the next party** (staff, `201`). In one transaction this:
+1. Finds the earliest waiting party that fits a free table.
+2. Books the smallest free table that fits them.
+3. Marks their entry `promoted`.
+
+Add an optional `"table_id"` to offer one specific free table instead.
+
+```cmd
+curl -X POST http://127.0.0.1:5000/api/v1/waitlist/promote -H "Authorization: Bearer %STAFF_TOKEN%" -H "Content-Type: application/json" -d "{\"reservation_date\":\"2027-06-15\",\"slot_id\":3}"
+```
+
+```json
+{"reservation": {"id": 2, "party_size": 8, "reservation_date": "2027-06-15", "slot_id": 3, "status": "confirmed", "table_id": 6, "table_number": 6, "user_id": 2}, "waitlist_entry": {"created_at": "2026-12-04T18:53:47", "id": 1, "party_size": 8, "position": null, "reservation_date": "2027-06-15", "slot_id": 3, "status": "promoted", "user_id": 2}}
+```
+
+Errors:
+- `403`: customer account.
+- `404`: nobody is waiting, or the slot or table doesn't exist.
+- `409`: no free table, none big enough, or the chosen `table_id` is already booked.
+
+**Leave** (owner or staff, `200`). The 8-seat table is now Ben's, so Ann joins the waitlist (entry `2`), then leaves it:
+
+```cmd
+curl -X POST http://127.0.0.1:5000/api/v1/waitlist -H "Authorization: Bearer %TOKEN%" -H "Content-Type: application/json" -d "{\"reservation_date\":\"2027-06-15\",\"slot_id\":3,\"party_size\":8}"
+curl -X DELETE http://127.0.0.1:5000/api/v1/waitlist/2 -H "Authorization: Bearer %TOKEN%"
+```
+
+```json
+{"created_at": "2026-12-04T18:53:47", "id": 2, "party_size": 8, "position": null, "reservation_date": "2027-06-15", "slot_id": 3, "status": "removed", "user_id": 1}
+```
+
+Errors: `403` for another customer's entry, `404` for an unknown id, and `409` if the entry was already removed or promoted.
+
+### Log out
+
+**Log out** (`204` with no body). The token is saved in `revoked_tokens` and stops working, even after a restart:
+
+```cmd
+curl -X POST http://127.0.0.1:5000/api/v1/auth/logout -H "Authorization: Bearer %TOKEN%"
+curl http://127.0.0.1:5000/api/v1/auth/me -H "Authorization: Bearer %TOKEN%"
+```
+
+The second request returns `401`:
+
+```json
+{"error": {"code": "unauthorized", "message": "Invalid or logged-out session"}}
+```
+
+## 9. Run the tests
+
+MySQL must be running and `.env` must contain working `DB_*` credentials. From the repository root with the virtual environment activated:
+
+```cmd
+python -m pytest -v
+```
+
+To run one module, add its file, for example `python -m pytest tests/test_waitlist.py -v`.
+
+**How the test database works (`tests/conftest.py`):**
+
+- Tests use a separate database, `restaurant_test_db`. At the start of each `pytest` run it is **dropped and rebuilt** from `database/schema.sql` and `database/seed.sql`, so you don't need to create it yourself. Your MySQL user needs permission to create and drop databases.
+- `restaurant_db` is never touched. The run refuses to start if `DB_NAME` in `.env` is set to the test database.
+- Each fixture deletes the users it created after the test, along with their reservations and waitlist entries.
+
+**Shared fixtures:**
+
+| Fixture | Gives you |
+|---|---|
+| `client`, `app` | Flask test client and app, connected to the test database |
+| `token`, `auth_headers` | A temporary customer's JWT, and the matching `Authorization` header |
+| `staff_headers` | The same temporary user, changed to `staff` |
+| `other_customer_headers` | A second customer, for ownership tests |
+| `reservation_data` | A valid reservation request body |
+| `make_user(role="customer")` | A new user dict with `id`, `email`, `password`, `role`, `token` and `headers` |
+| `customer`, `other_customer`, `staff` | Ready-made `make_user` users |
+| `db` | `db.query(sql, params)` returns rows as dicts; `db.execute(sql, params)` commits and returns `lastrowid` |
+| `future_date` | The ISO date one week from today |
+
+**Test suites:**
+- `tests/test_tables.py`: tables CRUD, pagination and staff-only access, using a mocked database.
+- `tests/test_reservations.py`: create, list, read, change and cancel; double booking, including simultaneous bookings; past dates; ownership and staff rules.
+- `tests/test_waitlist.py`: join, list, leave and promote; queue order and positions; pagination and filters; duplicate prevention, including simultaneous joins; and customer/staff/owner permissions.
+
+## Design and consistency rules
+
+- **One restaurant**, with fixed, non-overlapping time slots; customers choose a specific available table.
+- **Passwords** are stored as salted hashes (Werkzeug). Registration always creates customers; staff accounts are set by an administrator. Roles are checked against the database on every request, so a role change takes effect immediately.
+- **Logout** stores the token's id in `revoked_tokens`, and every protected route rejects revoked tokens.
+- **Confirmed bookings** for a given table, date and slot cannot overlap. The schema has a generated active-booking column with a unique constraint; cancelled reservations stay in history and free their slot.
+- **Waitlist:** each date and slot's queue is ordered oldest first (by `created_at`, then `id`). Each customer can have one `waiting` entry per date and slot. A join locks the customer's `users` row before checking for an existing entry, so simultaneous joins can't create duplicates. Staff promote entries with `POST /api/v1/waitlist/promote`.
+- No website, payments, notifications, multi-restaurant setup, Redis, Docker or microservices are included.
+
+## Repository layout
 
 ```text
 app/
-  __init__.py       Flask application factory / Blueprint registration
-  auth.py           Registration, login, account, logout and JWT checks
-  db.py             MySQL connection helper
-  errors.py         Shared error handlers
-  tables.py         Restaurant table CRUD and pagination
-  reservations.py   Reservation CRUD and conflict protection
-  waitlist.py       Waitlist queue and promotion
-
+  __init__.py        # Flask app factory
+  auth.py            # Register, login, logout and current user
+  db.py              # Shared MySQL connection
+  errors.py          # Shared JSON error format and handlers
+  tables.py          # Restaurant table endpoints
+  reservations.py    # Booking endpoints
+  waitlist.py        # Waitlist endpoints
 database/
-  schema.sql        Six database tables and integrity constraints
-  seed.sql          Six sample restaurant tables and three time slots
-
+  schema.sql         # MySQL schema
+  seed.sql           # Sample tables and time slots
 tests/
-  conftest.py       Shared fixtures and isolated test database
-  test_tables.py    Table endpoint tests
-  test_reservations.py  Reservation tests
-  test_waitlist.py  Waitlist tests
-
-pytest.ini
-requirements.txt
-.env.example
-README.md
+  conftest.py        # Shared test database setup and fixtures
+  test_*.py          # One test module per feature
+pytest.ini           # pytest settings
+requirements.txt     # Python dependencies
+.env.example         # Safe configuration template
+README.md            # Setup and API documentation
 ```
 
-## 9. Implementation notes and scope
+## Team responsibilities
 
-The project intentionally uses one restaurant, fixed time slots, two roles (`customer` and `staff`), and a staff-managed waitlist. It has no frontend, payment handling, email notifications, or automatic waitlist promotion. The main scaling decision is to use database indexes now and consider caching, connection pooling, or load balancing only if traffic justifies their complexity.
+| Member | Workstream |
+|---|---|
+| Arman Madatyan | Authentication, JWT login and logout, role/ownership authorization |
+| Kurtis Volker | MySQL schema and seed data, connection helper, tables CRUD, pagination and tests |
+| Emily Bongiorno | Reservations CRUD, availability, transactions and conflict tests |
+| Madhavan Iyer | Waitlist, shared pytest setup and integration, README |
 
-For the class presentation, show a successful authenticated request, staff-only authorization (403), duplicate-booking protection (409), and waitlist promotion (201). Never display actual JWTs or `.env` secrets in slides or recordings.
+All team members contribute to the report, scaling analysis, testing, Git history and presentation.
