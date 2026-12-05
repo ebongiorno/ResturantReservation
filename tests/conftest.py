@@ -19,7 +19,7 @@ TEST_DB = "restaurant_test_db"
 def app(monkeypatch):
     # Use the test database, not the normal database
     monkeypatch.setenv("DB_NAME", TEST_DB)
-    monkeypatch.setenv("JWT_SECRET_KEY", "pytest-only-secret")
+    monkeypatch.setenv("JWT_SECRET_KEY", "restaurant-api-testing-secret-key-2026-at-least-32-bytes")
 
     app = create_app()
     app.config["TESTING"] = True
